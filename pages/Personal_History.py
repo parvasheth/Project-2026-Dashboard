@@ -52,89 +52,118 @@ kpi_card(c6, "RHR", f"{today.get('RHR',0):.0f}", f"{today.get('RHR',0)-yesterday
 
 st.markdown("<br>", unsafe_allow_html=True)
 
-# --- Row 2: 24h Time-Series High Resolution ---
+# --- Row 2: 24h Time-Series High Resolution (4 Separate Charts) ---
 st.markdown("### 🔍 24-Hour Intraday Telemetry")
 if not df_intra.empty:
-    # Filter Last 24h
     latest_ts = df_intra['Timestamp'].max()
     start_24h = latest_ts - datetime.timedelta(hours=24)
     df_24h = df_intra[df_intra['Timestamp'] >= start_24h]
-    
-    vis1, vis2 = st.columns([1, 1], gap="large")
-    
-    with vis1:
-        # Chart 1: Heart Rate + Stress Overlay
+
+    r2_c1, r2_c2 = st.columns(2, gap="large")
+    with r2_c1:
         df_hr = df_24h[df_24h['Type'] == 'HeartRate']
-        df_stress = df_24h[df_24h['Type'] == 'Stress']
-        
-        fig_dual = go.Figure()
-        
-        # Stress (Area)
-        if not df_stress.empty:
-             fig_dual.add_trace(go.Scatter(
-                x=df_stress['Timestamp'], y=df_stress['Value'],
-                mode='lines', name='Stress Level',
-                fill='tozeroy', line=dict(width=0),
-                marker=dict(color='rgba(255, 165, 0, 0.3)'),
-                yaxis='y2', hoverinfo='x+y'
-             ))
-             
-        # HR (Line) - Red
+        fig_hr = go.Figure()
         if not df_hr.empty:
-            fig_dual.add_trace(go.Scatter(
+            fig_hr.add_trace(go.Scatter(
                 x=df_hr['Timestamp'], y=df_hr['Value'],
                 mode='lines', name='Heart Rate',
                 line=dict(color='#FF4560', width=2),
-                hoverinfo='x+y'
+                hovertemplate="%{x|%I:%M %p}<br>HR: %{y:.0f} bpm<extra></extra>"
             ))
-            
-        fig_dual.update_layout(
-            template="plotly_dark", height=380,
-            title=dict(text="Heart Rate & Stress Overlay", font=dict(size=18, color="#e0e0e0")),
-            xaxis=dict(showgrid=False, title=""),
+        fig_hr.update_layout(
+            template="plotly_dark", height=300,
+            title=dict(text="24h Heart Rate", font=dict(size=18, color="#e0e0e0")),
+            xaxis=dict(showgrid=False, title="", tickformat="%I %p"),
             yaxis=dict(title="Heart Rate (bpm)", showgrid=True, gridcolor='rgba(128,128,128,0.1)', range=[40, 200]),
-            yaxis2=dict(title="Stress (0-100)", overlaying='y', side='right', range=[0, 100], showgrid=False),
-            margin=dict(t=50, l=10, r=10, b=30),
-            legend=dict(orientation="h", y=1.08, x=0.5, xanchor="center"),
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)'
+            margin=dict(t=45, l=10, r=10, b=20), showlegend=False,
+            paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)'
         )
-        st.plotly_chart(fig_dual, use_container_width=True)
-        
-    with vis2:
-        # Chart 2: Body Battery & Respiration
+        st.plotly_chart(fig_hr, use_container_width=True)
+        if not df_hr.empty:
+            st.caption(f"Insight: 24h HR ranged {df_hr['Value'].min():.0f}–{df_hr['Value'].max():.0f} bpm (avg {df_hr['Value'].mean():.0f} bpm).")
+        else:
+            st.caption("Insight: No 24h heart rate samples available.")
+
+    with r2_c2:
+        df_stress = df_24h[df_24h['Type'] == 'Stress']
+        fig_st = go.Figure()
+        if not df_stress.empty:
+            fig_st.add_trace(go.Scatter(
+                x=df_stress['Timestamp'], y=df_stress['Value'],
+                mode='lines', name='Stress Level',
+                fill='tozeroy', line=dict(color='#FFA500', width=1.8),
+                fillcolor='rgba(255, 165, 0, 0.25)',
+                hovertemplate="%{x|%I:%M %p}<br>Stress: %{y:.0f}/100<extra></extra>"
+            ))
+        fig_st.update_layout(
+            template="plotly_dark", height=300,
+            title=dict(text="24h Stress Level", font=dict(size=18, color="#e0e0e0")),
+            xaxis=dict(showgrid=False, title="", tickformat="%I %p"),
+            yaxis=dict(title="Stress (0-100)", range=[0, 100], showgrid=True, gridcolor='rgba(128,128,128,0.1)'),
+            margin=dict(t=45, l=10, r=10, b=20), showlegend=False,
+            paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)'
+        )
+        st.plotly_chart(fig_st, use_container_width=True)
+        if not df_stress.empty:
+            avg_s = df_stress['Value'].mean()
+            peak_row = df_stress.loc[df_stress['Value'].idxmax()]
+            s_state = "low" if avg_s < 26 else ("moderate" if avg_s < 51 else "elevated")
+            st.caption(f"Insight: {s_state.capitalize()} avg stress ({avg_s:.0f}/100), peaking at {peak_row['Value']:.0f} around {peak_row['Timestamp'].strftime('%I:%M %p')}.")
+        else:
+            st.caption("Insight: No 24h stress samples available.")
+
+    r2_c3, r2_c4 = st.columns(2, gap="large")
+    with r2_c3:
         df_bb = df_24h[df_24h['Type'] == 'BodyBattery']
-        df_br = df_24h[df_24h['Type'] == 'Respiration']
-        
-        fig_br = go.Figure()
+        fig_bb = go.Figure()
         if not df_bb.empty:
-            fig_br.add_trace(go.Scatter(
+            fig_bb.add_trace(go.Scatter(
                 x=df_bb['Timestamp'], y=df_bb['Value'],
                 name='Body Battery', mode='lines',
                 line=dict(color='#00E396', width=2.5),
-                fill='tozeroy', fillcolor='rgba(0, 227, 150, 0.15)',
-                hoverinfo='x+y'
+                fill='tozeroy', fillcolor='rgba(0, 227, 150, 0.18)',
+                hovertemplate="%{x|%I:%M %p}<br>Body Battery: %{y:.0f}%<extra></extra>"
             ))
+        fig_bb.update_layout(
+            template="plotly_dark", height=300,
+            title=dict(text="24h Body Battery", font=dict(size=18, color="#e0e0e0")),
+            xaxis=dict(showgrid=False, title="", tickformat="%I %p"),
+            yaxis=dict(range=[0, 100], title="Body Battery (%)", showgrid=True, gridcolor='rgba(128,128,128,0.1)'),
+            margin=dict(t=45, l=10, r=10, b=20), showlegend=False,
+            paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)'
+        )
+        st.plotly_chart(fig_bb, use_container_width=True)
+        if not df_bb.empty:
+            bb_sorted = df_bb.sort_values('Timestamp')
+            curr_bb = bb_sorted['Value'].iloc[-1]
+            net_bb = curr_bb - bb_sorted['Value'].iloc[0]
+            st.caption(f"Insight: Latest Body Battery at {curr_bb:.0f}% (range {df_bb['Value'].min():.0f}%–{df_bb['Value'].max():.0f}%, net {net_bb:+.0f}% over 24h).")
+        else:
+            st.caption("Insight: No 24h Body Battery samples available.")
+
+    with r2_c4:
+        df_br = df_24h[df_24h['Type'] == 'Respiration']
+        fig_br = go.Figure()
         if not df_br.empty:
             fig_br.add_trace(go.Scatter(
                 x=df_br['Timestamp'], y=df_br['Value'],
                 name='Respiration (BrPM)', mode='lines',
-                line=dict(color='#008FFB', width=1.5, dash='dot'),
-                yaxis='y2', hoverinfo='x+y'
+                line=dict(color='#008FFB', width=2),
+                hovertemplate="%{x|%I:%M %p}<br>Resp: %{y:.1f} BrPM<extra></extra>"
             ))
-            
         fig_br.update_layout(
-             template="plotly_dark", height=380,
-             title=dict(text="Energy Drain & Recovery (Body Battery)", font=dict(size=18, color="#e0e0e0")),
-             xaxis=dict(showgrid=False, title=""),
-             yaxis=dict(range=[0, 100], title="Body Battery (%)", showgrid=True, gridcolor='rgba(128,128,128,0.1)'),
-             yaxis2=dict(overlaying='y', side='right', title="Resp Rate (BrPM)", showgrid=False, range=[10, 25]),
-             margin=dict(t=50, l=10, r=10, b=30),
-             legend=dict(orientation="h", y=1.08, x=0.5, xanchor="center"),
-             paper_bgcolor='rgba(0,0,0,0)',
-             plot_bgcolor='rgba(0,0,0,0)'
+            template="plotly_dark", height=300,
+            title=dict(text="24h Respiration Rate", font=dict(size=18, color="#e0e0e0")),
+            xaxis=dict(showgrid=False, title="", tickformat="%I %p"),
+            yaxis=dict(title="Resp Rate (BrPM)", showgrid=True, gridcolor='rgba(128,128,128,0.1)', range=[10, 25]),
+            margin=dict(t=45, l=10, r=10, b=20), showlegend=False,
+            paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)'
         )
         st.plotly_chart(fig_br, use_container_width=True)
+        if not df_br.empty:
+            st.caption(f"Insight: Steady breathing at avg {df_br['Value'].mean():.1f} BrPM (range {df_br['Value'].min():.0f}–{df_br['Value'].max():.0f} BrPM).")
+        else:
+            st.caption("Insight: No 24h respiration samples available.")
 
 # --- Row 3: Heatmaps (Steps & Sleep) ---
 st.markdown("### 🧱 Intensity & Consistency")
@@ -182,59 +211,60 @@ with crow1: # Steps Heatmap
                 margin=dict(t=50, l=10, r=10, b=30)
             )
             st.plotly_chart(fig_heat, use_container_width=True)
+            hourly_totals = pivot.sum(axis=0)
+            peak_h = int(hourly_totals.idxmax())
+            st.caption(f"Insight: Peak movement window is {hour_labels[peak_h]} ({hourly_totals[peak_h]:,.0f} total steps across {len(pivot.index)} days).")
             
-with crow2: # Sleep Architecture Timeline (Single Night)
+with crow2: # Sleep Architecture Timeline (4 Nights, 1 Row per Night)
     df_sleep_i = df_intra[df_intra['Type'] == 'SleepStage'].copy() if not df_intra.empty else pd.DataFrame()
     if not df_sleep_i.empty:
         stage_map = {0: "Deep", 1: "Light", 2: "REM", 3: "Awake"}
         color_map = {"Awake": "#FF4560", "REM": "#775DD0", "Light": "#00E396", "Deep": "#008FFB"}
         df_sleep_i['Stage'] = df_sleep_i['Value'].round().astype('Int64').map(stage_map).fillna("Light")
         df_sleep_i['Night'] = df_sleep_i['Date'].dt.date
-        nights = sorted(df_sleep_i['Night'].dropna().unique(), reverse=True)
-        
-        selected_night = st.pills(
-            "Select Night",
-            nights,
-            default=nights[0],
-            format_func=lambda d: d.strftime("%b %d"),
-            label_visibility="collapsed",
-            key="sleep_night_pill"
-        ) if len(nights) > 1 else nights[0]
-        if selected_night is None:
-            selected_night = nights[0]
+        nights = sorted(df_sleep_i['Night'].dropna().unique(), reverse=True)[:4]
+        df_nights = df_sleep_i[df_sleep_i['Night'].isin(nights)].copy()
 
-        df_night = df_sleep_i[df_sleep_i['Night'] == selected_night].copy()
-        df_night['Minutes'] = ((df_night['EndTimestamp'] - df_night['Timestamp']).dt.total_seconds() / 60).round(0).astype(int)
-        df_night['Window'] = df_night['Timestamp'].dt.strftime('%I:%M %p') + " – " + df_night['EndTimestamp'].dt.strftime('%I:%M %p')
+        # Align all nights onto a common reference night (2000-01-01 PM -> 2000-01-02 AM)
+        ref_date = datetime.date(2000, 1, 2)
+        day_shifts = df_nights['Night'].apply(lambda d: pd.Timedelta(days=(d - ref_date).days))
+        df_nights['PlotStart'] = df_nights['Timestamp'] - day_shifts
+        df_nights['PlotEnd'] = df_nights['EndTimestamp'] - day_shifts
+        df_nights['NightLabel'] = df_nights['Night'].apply(lambda d: d.strftime("%b %d"))
+        df_nights['Minutes'] = ((df_nights['EndTimestamp'] - df_nights['Timestamp']).dt.total_seconds() / 60).round(0).astype(int)
+        df_nights['Window'] = df_nights['Timestamp'].dt.strftime('%I:%M %p') + " – " + df_nights['EndTimestamp'].dt.strftime('%I:%M %p')
+        ordered_labels = [d.strftime("%b %d") for d in nights]
 
         fig_gantt = px.timeline(
-            df_night, x_start="Timestamp", x_end="EndTimestamp", y="Stage",
+            df_nights, x_start="PlotStart", x_end="PlotEnd", y="NightLabel",
             color="Stage", color_discrete_map=color_map,
-            category_orders={"Stage": ["Awake", "REM", "Light", "Deep"]},
-            custom_data=["Window", "Minutes"]
+            category_orders={"NightLabel": ordered_labels, "Stage": ["Deep", "Light", "REM", "Awake"]},
+            custom_data=["Stage", "Window", "Minutes"]
         )
         fig_gantt.update_traces(
-            hovertemplate="<b>%{y}</b><br>%{customdata[0]}<br>Duration: %{customdata[1]} min<extra></extra>"
+            hovertemplate="<b>%{y} • %{customdata[0]}</b><br>%{customdata[1]}<br>Duration: %{customdata[2]} min<extra></extra>"
         )
         fig_gantt.update_yaxes(title="")
-        fig_gantt.update_xaxes(title="Time (Local)", tickformat="%I:%M %p")
+        fig_gantt.update_xaxes(title="Time of Night (Local)", tickformat="%I:%M %p")
         fig_gantt.update_layout(
-            template="plotly_dark", height=340, 
-            title=dict(text=f"Sleep Architecture ({selected_night.strftime('%b %d')})", font=dict(size=18, color="#e0e0e0")),
+            template="plotly_dark", height=380,
+            title=dict(text="Sleep Architecture (Last 4 Nights)", font=dict(size=18, color="#e0e0e0")),
             paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
             margin=dict(t=50, l=10, r=10, b=30),
             legend=dict(orientation="h", y=1.08, x=0.5, xanchor="center", title="")
         )
         st.plotly_chart(fig_gantt, use_container_width=True)
 
-        stage_mins = df_night.groupby('Stage')['Minutes'].sum().to_dict()
+        latest_night = nights[0]
+        stage_mins = df_nights[df_nights['Night'] == latest_night].groupby('Stage')['Minutes'].sum().to_dict()
         def _fmt_m(m):
             return f"{int(m//60)}h {int(m%60)}m" if m >= 60 else f"{int(m)}m"
         st.caption(
-            f"Deep: {_fmt_m(stage_mins.get('Deep', 0))} • "
-            f"Light: {_fmt_m(stage_mins.get('Light', 0))} • "
-            f"REM: {_fmt_m(stage_mins.get('REM', 0))} • "
-            f"Awake: {_fmt_m(stage_mins.get('Awake', 0))}"
+            f"Insight ({latest_night.strftime('%b %d')}): "
+            f"Deep {_fmt_m(stage_mins.get('Deep', 0))} • "
+            f"Light {_fmt_m(stage_mins.get('Light', 0))} • "
+            f"REM {_fmt_m(stage_mins.get('REM', 0))} • "
+            f"Awake {_fmt_m(stage_mins.get('Awake', 0))}."
         )
 
 # --- Row 4: Performance ---
@@ -296,9 +326,14 @@ with p1: # Recent Activities Breakdown
              margin=dict(t=60, l=10, r=10, b=10)
          )
          st.plotly_chart(fig_act, use_container_width=True)
+         tot_km = activ_recent['Distance (km)'].sum()
+         tot_hrs = activ_recent['Duration (min)'].sum() / 60.0
+         top_type = activ_recent['ShortType'].mode().iloc[0] if not activ_recent.empty else "Activity"
+         st.caption(f"Insight: {len(activ_recent)} recent sessions totaling {tot_km:.1f} km and {tot_hrs:.1f} hrs (most frequent: {top_type}).")
 
 with p2: # Daily Steps Trend
-    fig_tr = px.bar(df_daily.tail(30), x='Date', y='Steps')
+    df_steps_30 = df_daily.tail(30)
+    fig_tr = px.bar(df_steps_30, x='Date', y='Steps')
     fig_tr.update_traces(
         marker_color='#00E396', marker_line_width=0, opacity=0.8,
         hovertemplate="Date: %{x}<br>Steps: %{y:,.0f}<extra></extra>"
@@ -312,21 +347,28 @@ with p2: # Daily Steps Trend
         margin=dict(t=50, l=10, r=10, b=10)
     )
     st.plotly_chart(fig_tr, use_container_width=True)
+    if not df_steps_30.empty:
+        days_10k = int((df_steps_30['Steps'] >= 10000).sum())
+        st.caption(f"Insight: 30-day avg {df_steps_30['Steps'].mean():,.0f} steps/day; {days_10k}/{len(df_steps_30)} days reached 10k+.")
 
-# --- Row 5: Long-Term Stats ---
-st.markdown("### ⚖️ Long Term Stats")
+# --- Row 5: Long-Term Stats (1-Year Window) ---
+st.markdown("### ⚖️ Long Term Stats (1-Year Trend)")
+one_year_cutoff = df_daily['Date'].max() - pd.Timedelta(days=365) if not df_daily.empty else pd.Timestamp.now()
+df_1y = df_daily[df_daily['Date'] >= one_year_cutoff].copy()
 l1, l2 = st.columns(2, gap="large")
 
 with l1:
-    df_vo2 = df_daily[df_daily['VO2Max'] > 0].copy() if 'VO2Max' in df_daily.columns else pd.DataFrame()
-    if not df_vo2.empty:
+    if 'VO2Max' in df_1y.columns:
+        df_vo2 = df_1y.copy()
+        df_vo2['VO2Max'] = df_vo2['VO2Max'].where(df_vo2['VO2Max'] > 0)
         fig_vo2 = px.line(df_vo2, x='Date', y='VO2Max', markers=True)
         fig_vo2.update_traces(
+            connectgaps=False,
             line_color="#775DD0", marker=dict(size=6, color="#775DD0", line=dict(width=2, color="#0b0c0e")),
             hovertemplate="Date: %{x}<br>VO2 Max: %{y:.1f}<extra></extra>"
         )
         fig_vo2.update_layout(
-            title=dict(text="VO2 Max Trend", font=dict(size=18, color="#e0e0e0")),
+            title=dict(text="VO2 Max Trend (1Y)", font=dict(size=18, color="#e0e0e0")),
             template="plotly_dark", height=320,
             yaxis=dict(title="VO2 Max", showgrid=True, gridcolor='rgba(128,128,128,0.1)'),
             xaxis=dict(title=""),
@@ -334,12 +376,18 @@ with l1:
             margin=dict(t=50, l=10, r=10, b=10)
         )
         st.plotly_chart(fig_vo2, use_container_width=True)
-    else:
-        st.info("No non-zero VO2 Max readings recorded yet.")
+        valid_vo2 = df_vo2['VO2Max'].dropna()
+        if len(valid_vo2) >= 2:
+            delta_v = valid_vo2.iloc[-1] - valid_vo2.iloc[0]
+            st.caption(f"Insight: Latest VO2 Max is {valid_vo2.iloc[-1]:.1f} ({delta_v:+.1f} across {len(valid_vo2)} recorded days).")
+        elif len(valid_vo2) == 1:
+            st.caption(f"Insight: Latest recorded VO2 Max is {valid_vo2.iloc[-1]:.1f} (1 recorded day so far).")
+        else:
+            st.caption("Insight: No non-zero VO2 Max readings recorded in the last year yet.")
 
 with l2:
-    if 'HRV_ms' in df_daily.columns:
-        df_hrv = df_daily.copy()
+    if 'HRV_ms' in df_1y.columns:
+        df_hrv = df_1y.copy()
         df_hrv['HRV_ms'] = df_hrv['HRV_ms'].where(df_hrv['HRV_ms'] > 0)
         fig_hrv = px.line(df_hrv, x='Date', y='HRV_ms', markers=True)
         fig_hrv.update_traces(
@@ -348,7 +396,7 @@ with l2:
             hovertemplate="Date: %{x}<br>HRV: %{y:.0f} ms<extra></extra>"
         )
         fig_hrv.update_layout(
-            title=dict(text="HRV Status (ms)", font=dict(size=18, color="#e0e0e0")),
+            title=dict(text="HRV Status (1Y, ms)", font=dict(size=18, color="#e0e0e0")),
             template="plotly_dark", height=320,
             yaxis=dict(title="Average HRV (ms)", showgrid=True, gridcolor='rgba(128,128,128,0.1)'),
             xaxis=dict(title=""),
@@ -356,3 +404,12 @@ with l2:
             margin=dict(t=50, l=10, r=10, b=10)
         )
         st.plotly_chart(fig_hrv, use_container_width=True)
+        valid_hrv = df_hrv['HRV_ms'].dropna()
+        if not valid_hrv.empty:
+            avg_7d = valid_hrv.tail(7).mean()
+            avg_1y = valid_hrv.mean()
+            diff_hrv = avg_7d - avg_1y
+            hrv_signal = "above baseline (well recovered)" if diff_hrv >= 2 else ("below baseline (elevated fatigue)" if diff_hrv <= -2 else "in line with baseline")
+            st.caption(f"Insight: 7-day avg HRV is {avg_7d:.0f} ms vs {avg_1y:.0f} ms 1Y avg — {hrv_signal}.")
+        else:
+            st.caption("Insight: No non-zero HRV readings recorded in the last year.")
