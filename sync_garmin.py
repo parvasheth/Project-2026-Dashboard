@@ -299,14 +299,33 @@ def get_wellness_data(garmin_client, sheet_conn):
             stress = summary.get("averageStressLevel") or 0
             vo2 = summary.get("vo2MaxValue") or 0
             
-            # Fallback: Training Status
+            # Fallback 1: Max Metrics (date-specific VO2Max)
             if vo2 == 0:
                 try:
-                     logging.info(f"VO2 0 in summary, trying Training Status for {date_str}")
+                    max_metrics = garmin_client.get_max_metrics(date_str)
+                    if isinstance(max_metrics, list) and len(max_metrics) > 0:
+                        generic = max_metrics[0].get("generic") or {}
+                        vo2 = generic.get("vo2MaxPreciseValue") or generic.get("vo2MaxValue") or 0
+                    elif isinstance(max_metrics, dict):
+                        generic = max_metrics.get("generic") or {}
+                        vo2 = generic.get("vo2MaxPreciseValue") or generic.get("vo2MaxValue") or 0
+                except Exception as e:
+                    logging.warning(f"Max metrics failed for {date_str}: {e}")
+
+            # Fallback 2: Training Status (mostRecentVO2Max.generic)
+            if vo2 == 0:
+                try:
+                     logging.info(f"VO2 0 in summary/max_metrics, trying Training Status for {date_str}")
                      train_status = garmin_client.get_training_status(date_str)
-                     # usually returns dict with 'vo2Max'
                      if train_status and isinstance(train_status, dict):
-                         vo2 = train_status.get('vo2Max') or 0
+                         recent_vo2 = train_status.get('mostRecentVO2Max') or {}
+                         generic = recent_vo2.get('generic') or {}
+                         vo2 = (
+                             generic.get('vo2MaxPreciseValue')
+                             or generic.get('vo2MaxValue')
+                             or train_status.get('vo2Max')
+                             or 0
+                         )
                 except Exception as e:
                      logging.warning(f"Training status failed: {e}")
             

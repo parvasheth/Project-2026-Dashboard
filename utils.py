@@ -159,14 +159,14 @@ def load_intraday_data():
         df = pd.DataFrame(data)
         
         if not df.empty:
-            # Parse Dates/Timestamps
-            # 'Timestamp' is ISO format
+            # Parse Dates/Timestamps and convert intraday UTC timestamps to local time (America/Phoenix)
+            local_tz = "America/Phoenix"
             if 'Timestamp' in df.columns:
-                df['Timestamp'] = pd.to_datetime(df['Timestamp'], format='mixed', utc=True)
+                df['Timestamp'] = pd.to_datetime(df['Timestamp'], format='mixed', utc=True).dt.tz_convert(local_tz).dt.tz_localize(None)
             if 'Date' in df.columns:
-                df['Date'] = pd.to_datetime(df['Date'], format='mixed', utc=True)
+                df['Date'] = pd.to_datetime(df['Date'], format='mixed')
             if 'EndTimestamp' in df.columns:
-                df['EndTimestamp'] = pd.to_datetime(df['EndTimestamp'], format='mixed', utc=True)
+                df['EndTimestamp'] = pd.to_datetime(df['EndTimestamp'], format='mixed', utc=True).dt.tz_convert(local_tz).dt.tz_localize(None)
                 
             # Ensure Numeric Value
             if 'Value' in df.columns:

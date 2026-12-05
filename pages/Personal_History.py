@@ -147,79 +147,153 @@ with crow1: # Steps Heatmap
             df_steps_i['Hour'] = df_steps_i['Timestamp'].dt.hour
             df_steps_i['DateStr'] = df_steps_i['Timestamp'].dt.date
             pivot = df_steps_i.pivot_table(index='DateStr', columns='Hour', values='Value', aggfunc='sum').fillna(0)
+            pivot = pivot.reindex(columns=range(24), fill_value=0)
             
             # Custom Dark-to-Neon Green scale
             custom_scale = [
-                #[0, 'rgba(0,0,0,0)'], # Transparent for 0?
-                [0, '#0e1117'],       # Dark background color
+                [0, '#0e1117'],
                 [0.1, '#0e2a17'],
                 [0.5, '#00b34a'],
-                [1, '#00E396']        # Neon Green
+                [1, '#00E396']
+            ]
+            hour_labels = [
+                "12am" if h == 0 else ("12pm" if h == 12 else (f"{h}am" if h < 12 else f"{h-12}pm"))
+                for h in range(24)
             ]
             
             fig_heat = go.Figure(go.Heatmap(
-                z=pivot.values, x=pivot.columns, y=pivot.index,
+                z=pivot.values, x=list(range(24)), y=[str(d) for d in pivot.index],
                 colorscale=custom_scale, showscale=False,
                 xgap=2, ygap=2, hoverongaps=False,
-                hovertemplate="Day: %{y}<br>Hour: %{x}:00<br>Steps: %{z:,.0f}<extra></extra>"
+                customdata=[[hour_labels[h] for h in range(24)] for _ in range(len(pivot.index))],
+                hovertemplate="Day: %{y}<br>Time: %{customdata}<br>Steps: %{z:,.0f}<extra></extra>"
             ))
             fig_heat.update_layout(
-                title=dict(text="Intraday Step Density", font=dict(size=18, color="#e0e0e0")),
+                title=dict(text="Intraday Step Density (Local Time)", font=dict(size=18, color="#e0e0e0")),
                 template="plotly_dark", height=380,
-                xaxis=dict(title="Hour of Day", tickmode='linear', tick0=0, dtick=3, showgrid=False),
-                yaxis=dict(title="", autorange="reversed", showgrid=False),
+                xaxis=dict(
+                    title="Hour of Day (AZ Time)",
+                    tickvals=[0, 3, 6, 9, 12, 15, 18, 21],
+                    ticktext=["12am", "3am", "6am", "9am", "12pm", "3pm", "6pm", "9pm"],
+                    showgrid=False
+                ),
+                yaxis=dict(title="", autorange="reversed", showgrid=False, type='category'),
                 paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
                 margin=dict(t=50, l=10, r=10, b=30)
             )
             st.plotly_chart(fig_heat, use_container_width=True)
             
-with crow2: # Sleep Architecture Timeline
+with crow2: # Sleep Architecture Timeline (Single Night)
     df_sleep_i = df_intra[df_intra['Type'] == 'SleepStage'].copy() if not df_intra.empty else pd.DataFrame()
     if not df_sleep_i.empty:
-        stage_map = {1: "Deep", 2: "Light", 3: "REM", 4: "Awake", 0: "Unknown"}
-        color_map = {"Awake": "#FF4560", "REM": "#775DD0", "Light": "#00E396", "Deep": "#008FFB", "Unknown": "gray"}
-        df_sleep_i['Stage'] = df_sleep_i['Value'].map(stage_map)
+        stage_map = {0: "Deep", 1: "Light", 2: "REM", 3: "Awake"}
+        color_map = {"Awake": "#FF4560", "REM": "#775DD0", "Light": "#00E396", "Deep": "#008FFB"}
+        df_sleep_i['Stage'] = df_sleep_i['Value'].round().astype('Int64').map(stage_map).fillna("Light")
+        df_sleep_i['Night'] = df_sleep_i['Date'].dt.date
+        nights = sorted(df_sleep_i['Night'].dropna().unique(), reverse=True)
         
-        if 'EndTimestamp' not in df_sleep_i.columns: pass # handled by utils
-             
+        selected_night = st.pills(
+            "Select Night",
+            nights,
+            default=nights[0],
+            format_func=lambda d: d.strftime("%b %d"),
+            label_visibility="collapsed",
+            key="sleep_night_pill"
+        ) if len(nights) > 1 else nights[0]
+        if selected_night is None:
+            selected_night = nights[0]
+
+        df_night = df_sleep_i[df_sleep_i['Night'] == selected_night].copy()
+        df_night['Minutes'] = ((df_night['EndTimestamp'] - df_night['Timestamp']).dt.total_seconds() / 60).round(0).astype(int)
+        df_night['Window'] = df_night['Timestamp'].dt.strftime('%I:%M %p') + " – " + df_night['EndTimestamp'].dt.strftime('%I:%M %p')
+
         fig_gantt = px.timeline(
-            df_sleep_i, x_start="Timestamp", x_end="EndTimestamp", y="Stage",
+            df_night, x_start="Timestamp", x_end="EndTimestamp", y="Stage",
             color="Stage", color_discrete_map=color_map,
-            category_orders={"Stage": ["Awake", "REM", "Light", "Deep", "Unknown"]},
-            hover_name="Stage"
+            category_orders={"Stage": ["Awake", "REM", "Light", "Deep"]},
+            custom_data=["Window", "Minutes"]
         )
-        fig_gantt.update_yaxes(autorange="reversed", title="")
-        fig_gantt.update_xaxes(title="Time")
+        fig_gantt.update_traces(
+            hovertemplate="<b>%{y}</b><br>%{customdata[0]}<br>Duration: %{customdata[1]} min<extra></extra>"
+        )
+        fig_gantt.update_yaxes(title="")
+        fig_gantt.update_xaxes(title="Time (Local)", tickformat="%I:%M %p")
         fig_gantt.update_layout(
-            template="plotly_dark", height=380, 
-            title=dict(text="Sleep Architecture (Hypnogram)", font=dict(size=18, color="#e0e0e0")),
+            template="plotly_dark", height=340, 
+            title=dict(text=f"Sleep Architecture ({selected_night.strftime('%b %d')})", font=dict(size=18, color="#e0e0e0")),
             paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
             margin=dict(t=50, l=10, r=10, b=30),
             legend=dict(orientation="h", y=1.08, x=0.5, xanchor="center", title="")
         )
         st.plotly_chart(fig_gantt, use_container_width=True)
 
+        stage_mins = df_night.groupby('Stage')['Minutes'].sum().to_dict()
+        def _fmt_m(m):
+            return f"{int(m//60)}h {int(m%60)}m" if m >= 60 else f"{int(m)}m"
+        st.caption(
+            f"Deep: {_fmt_m(stage_mins.get('Deep', 0))} • "
+            f"Light: {_fmt_m(stage_mins.get('Light', 0))} • "
+            f"REM: {_fmt_m(stage_mins.get('REM', 0))} • "
+            f"Awake: {_fmt_m(stage_mins.get('Awake', 0))}"
+        )
+
 # --- Row 4: Performance ---
 st.markdown("### 🏃 Performance Trends")
 p1, p2 = st.columns([2, 1], gap="large")
 
-with p1: # Activity timeline
+with p1: # Recent Activities Breakdown
      if not df_activ.empty:
-         activ_7d = df_activ.sort_values("Date").tail(15)
-         activ_7d['End'] = activ_7d['Date'] + pd.to_timedelta(activ_7d['Duration (min)'], unit='m')
+         activ_recent = df_activ.sort_values("Date").tail(15).copy()
+         activ_recent['ShortType'] = activ_recent['NormalizedType'].str.replace('_', ' ').str.title()
+         activ_recent['Label'] = activ_recent['Date'].dt.strftime('%b %d') + " · " + activ_recent['ShortType'].str.split().str[0]
+         # Disambiguate same-day activities cleanly
+         counts = activ_recent.groupby('Label').cumcount()
+         activ_recent['Label'] = activ_recent.apply(
+             lambda r: f"{r['Label']} #{counts[r.name]+1}" if (activ_recent['Label'] == r['Label']).sum() > 1 else r['Label'],
+             axis=1
+         )
+         activ_recent['BarText'] = activ_recent.apply(
+             lambda r: f"{r['Distance (km)']:.1f} km" if r['Distance (km)'] > 0 else f"{int(r['Duration (min)'])}m",
+             axis=1
+         )
+         activ_recent['DateFmt'] = activ_recent['Date'].dt.strftime('%b %d, %Y %I:%M %p')
          
-         fig_act = px.timeline(
-             activ_7d, x_start="Date", x_end="End", y="NormalizedType",
+         type_colors = {
+             "running": "#00E396",
+             "trail_running": "#00b34a",
+             "treadmill_running": "#26A69A",
+             "strength_training": "#775DD0",
+             "walking": "#008FFB",
+             "hiking": "#00E5FF",
+         }
+         fig_act = px.bar(
+             activ_recent,
+             x="Label",
+             y="Duration (min)",
              color="NormalizedType",
-             height=350, color_discrete_sequence=px.colors.qualitative.Prism,
-             hover_data={"NormalizedType": False, "Date": "|%b %d, %H:%M", "Distance (km)": ':.2f'}
+             text="BarText",
+             height=350,
+             color_discrete_map=type_colors,
+             custom_data=["DateFmt", "ShortType", "Duration (min)", "Distance (km)", "Avg HR"]
+         )
+         fig_act.update_traces(
+             textposition="outside",
+             hovertemplate=(
+                 "<b>%{customdata[1]}</b><br>"
+                 "%{customdata[0]}<br>"
+                 "Duration: %{customdata[2]:.0f} min<br>"
+                 "Distance: %{customdata[3]:.2f} km<br>"
+                 "Avg HR: %{customdata[4]:.0f} bpm<extra></extra>"
+             )
          )
          fig_act.update_layout(
-             title=dict(text="Recent Activities Timeline", font=dict(size=18, color="#e0e0e0")),
-             template="plotly_dark", showlegend=False,
-             yaxis=dict(title="", categoryorder="category descending"), xaxis=dict(title="Date & Time"),
+             title=dict(text="Recent 15 Activities (Duration & Distance)", font=dict(size=18, color="#e0e0e0")),
+             template="plotly_dark",
+             legend=dict(orientation="h", y=1.12, x=0.5, xanchor="center", title=""),
+             yaxis=dict(title="Duration (min)", showgrid=True, gridcolor='rgba(128,128,128,0.1)'),
+             xaxis=dict(title="", tickangle=-30),
              paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
-             margin=dict(t=50, l=10, r=10, b=10)
+             margin=dict(t=60, l=10, r=10, b=10)
          )
          st.plotly_chart(fig_act, use_container_width=True)
 
@@ -244,25 +318,32 @@ st.markdown("### ⚖️ Long Term Stats")
 l1, l2 = st.columns(2, gap="large")
 
 with l1:
-    fig_vo2 = px.line(df_daily, x='Date', y='VO2Max', markers=True)
-    fig_vo2.update_traces(
-        line_color="#775DD0", marker=dict(size=6, color="#775DD0", line=dict(width=2, color="#0b0c0e")),
-        hovertemplate="Date: %{x}<br>VO2 Max: %{y:.1f}<extra></extra>"
-    )
-    fig_vo2.update_layout(
-        title=dict(text="VO2 Max Trend", font=dict(size=18, color="#e0e0e0")),
-        template="plotly_dark", height=320,
-        yaxis=dict(title="VO2 Max", showgrid=True, gridcolor='rgba(128,128,128,0.1)'),
-        xaxis=dict(title=""),
-        paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
-        margin=dict(t=50, l=10, r=10, b=10)
-    )
-    st.plotly_chart(fig_vo2, use_container_width=True)
+    df_vo2 = df_daily[df_daily['VO2Max'] > 0].copy() if 'VO2Max' in df_daily.columns else pd.DataFrame()
+    if not df_vo2.empty:
+        fig_vo2 = px.line(df_vo2, x='Date', y='VO2Max', markers=True)
+        fig_vo2.update_traces(
+            line_color="#775DD0", marker=dict(size=6, color="#775DD0", line=dict(width=2, color="#0b0c0e")),
+            hovertemplate="Date: %{x}<br>VO2 Max: %{y:.1f}<extra></extra>"
+        )
+        fig_vo2.update_layout(
+            title=dict(text="VO2 Max Trend", font=dict(size=18, color="#e0e0e0")),
+            template="plotly_dark", height=320,
+            yaxis=dict(title="VO2 Max", showgrid=True, gridcolor='rgba(128,128,128,0.1)'),
+            xaxis=dict(title=""),
+            paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+            margin=dict(t=50, l=10, r=10, b=10)
+        )
+        st.plotly_chart(fig_vo2, use_container_width=True)
+    else:
+        st.info("No non-zero VO2 Max readings recorded yet.")
 
 with l2:
     if 'HRV_ms' in df_daily.columns:
-        fig_hrv = px.line(df_daily, x='Date', y='HRV_ms', markers=True)
+        df_hrv = df_daily.copy()
+        df_hrv['HRV_ms'] = df_hrv['HRV_ms'].where(df_hrv['HRV_ms'] > 0)
+        fig_hrv = px.line(df_hrv, x='Date', y='HRV_ms', markers=True)
         fig_hrv.update_traces(
+            connectgaps=False,
             line_color="#008FFB", marker=dict(size=6, color="#008FFB", line=dict(width=2, color="#0b0c0e")),
             hovertemplate="Date: %{x}<br>HRV: %{y:.0f} ms<extra></extra>"
         )
