@@ -1,16 +1,25 @@
 import json
 import re
 import datetime
-import google.generativeai as genai
+from google import genai
 import pandas as pd
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
-try:
-    genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
-except Exception as e:
-    print(f"Failed to configure Gemini: {e}")
+
+def _get_genai_client():
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        try:
+            import streamlit as st
+            if "GEMINI_API_KEY" in st.secrets:
+                api_key = st.secrets["GEMINI_API_KEY"]
+        except Exception:
+            pass
+    if not api_key:
+        raise ValueError("Missing GEMINI_API_KEY in environment or Streamlit secrets.")
+    return genai.Client(api_key=api_key)
 
 def _prepare_training_data(df_activ, df_phys):
     """
@@ -76,11 +85,6 @@ def generate_training_plan(goal_distance, duration_weeks, profile_context, df_ac
            ]
        }
     """
-    try:
-        model = genai.GenerativeModel('gemini-2.5-flash')
-    except:
-        model = genai.GenerativeModel('gemini-2.0-flash-exp')
-        
     system_prompt = f"""
     You are an Elite Running Coach and Sports Data Scientist specializing in Periodization and Exercise Physiology.
     Your goal is to build a highly personalized, adaptive training plan engine that deeply analyzes the user's running history and generates a structured plan.
@@ -119,13 +123,57 @@ def generate_training_plan(goal_distance, duration_weeks, profile_context, df_ac
         ]
     }}
     """
-    
+
     historical_data_json = _prepare_training_data(df_activ, df_phys)
     
     user_prompt = f"Here is my historical running data:\n{historical_data_json}\n\nGenerate my JSON training plan."
     
     try:
-        response = model.generate_content([system_prompt, user_prompt])
+        client = _get_genai_client()
+        candidate_models = [
+            'gemini-3.6-flash',
+            'gemini-3.5-flash-lite',
+            'gemini-2.5-flash',
+            'gemini-2.5-flash-lite',
+        ]
+        response = None
+        last_err = None
+        for m in candidate_models:
+            try:
+                response = client.models.generate_content(
+                    model=m,
+                    contents=[system_prompt, user_prompt],
+                )
+                if response and response.text:
+                    break
+            except Exception as e:
+                last_err = e
+                response = None
+                continue
+
+        if response is None:
+            for m in client.models.list():
+                actions = getattr(m, "supported_actions", None) or []
+                name = getattr(m, "name", "")
+                if "generateContent" in actions and "gemini" in name and "flash" in name:
+                    model_id = name.replace("models/", "", 1)
+                    if model_id in candidate_models:
+                        continue
+                    try:
+                        response = client.models.generate_content(
+                            model=model_id,
+                            contents=[system_prompt, user_prompt],
+                        )
+                        if response and response.text:
+                            break
+                    except Exception as e:
+                        last_err = e
+                        response = None
+                        continue
+
+        if response is None or not response.text:
+            raise Exception(f"All Gemini models failed: {last_err}")
+
         text = response.text
         
         # Strip potential markdown formatting

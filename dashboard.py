@@ -276,7 +276,7 @@ div[data-testid="stColumn"] > div > div > div > div {
 st.subheader("Training Status")
 
 # --- 1. AI Coach (Full Width) ---
-import google.generativeai as genai
+from google import genai
 
 # Caching the expensive API call (6 hours = 21600 seconds)
 @st.cache_data(ttl=21600, show_spinner="Summoning the Coach...")
@@ -301,23 +301,47 @@ def ask_gemini_coach(prompt_text):
              # Graceful degradation if key is missing
              return "Coach is offline (Missing API Key)."
              
-        genai.configure(api_key=GENAI_API_KEY)
+        client = genai.Client(api_key=GENAI_API_KEY)
         
-        # Try Flash models first, then standard Pro if needed
-        models = ['gemini-1.5-flash', 'gemini-2.0-flash-exp', 'gemini-2.0-flash'] 
+        # Try current Flash models first
+        candidate_models = [
+            'gemini-3.6-flash',
+            'gemini-3.5-flash-lite',
+            'gemini-2.5-flash',
+            'gemini-2.5-flash-lite',
+        ]
         
-        for m in models:
+        last_err = None
+        for m in candidate_models:
             try:
-                model = genai.GenerativeModel(m)
-                response = model.generate_content(prompt_text)
-                return response.text
+                response = client.models.generate_content(model=m, contents=prompt_text)
+                if response and response.text:
+                    return response.text
             except Exception as e:
-                # Check for rate limits specifically to fail fast if needed? 
-                # Or just let the loop continue.
+                last_err = e
                 continue
         
+        # Dynamic fallback: discover any available Gemini Flash model from the API
+        try:
+            for m in client.models.list():
+                actions = getattr(m, "supported_actions", None) or []
+                name = getattr(m, "name", "")
+                if "generateContent" in actions and "gemini" in name and "flash" in name:
+                    model_id = name.replace("models/", "", 1)
+                    if model_id in candidate_models:
+                        continue
+                    try:
+                        response = client.models.generate_content(model=model_id, contents=prompt_text)
+                        if response and response.text:
+                            return response.text
+                    except Exception as e:
+                        last_err = e
+                        continue
+        except Exception as list_err:
+            last_err = last_err or list_err
+        
         # If we get here, all models failed
-        raise Exception("All Gemini models failed to respond.")
+        raise Exception(f"All Gemini models failed to respond. Last error: {last_err}")
         
     except Exception as outer_e:
         raise outer_e
